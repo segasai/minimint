@@ -41,6 +41,43 @@ def test_unsupported_version_rejected():
         minimint.Interpolator(['DECam_g'], mist_version='9.9')
 
 
+def test_mass_gap_filling():
+    from minimint.mist_interpolator import grid1d_filler
+
+    # Each contiguous gap has its own interpolation rule. The last three
+    # missing points retain equal index steps despite unequal mass steps.
+    masses = np.array([0.6, 0.65, 0.70, 0.71, 1.9, 1.95, 2.0, 2.1,
+                       2.2, 2.5, 3.0, 4.0, 5.0])
+    values = np.array([np.nan, 0, np.nan, 6, 10, np.nan, np.nan, 14,
+                       np.nan, np.nan, np.nan, 22, np.nan])
+    grid1d_filler(values, masses)
+    expected = [np.nan, 0, 5, 6, 10, 11, 12, 14, 16, 18, 20, 22, np.nan]
+    np.testing.assert_allclose(values, expected, atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize('afe_values', [[0.0], [0.0, 0.2]])
+def test_prepare_mass_gaps(tmp_path, monkeypatch, afe_values):
+    from minimint import mist_interpolator as mi
+
+    # The 0.70 track is present at EEP 0 but ends before EEP 1.
+    tab = dict(initial_mass=[0.65, 0.65, 0.70, 0.71, 0.71],
+               EEP=[0, 1, 0, 0, 1], feh=[0.] * 5,
+               star_age=10.**np.array([6., 6.1, 7., 6., 6.7]),
+               log_L=[1., 1., 2., 3., 7.], log_Teff=[3.7] * 5,
+               log_g=[4.] * 5, phase=[0.] * 5)
+    tab = {k: np.tile(v, len(afe_values)) for k, v in tab.items()}
+    tab['afe'] = np.repeat(afe_values, 5)
+    monkeypatch.setattr(mi, 'read_grid', lambda _: tab)
+    mi.prepare(str(tmp_path), outp_prefix=str(tmp_path), filters=(),
+               mist_version='2.5' if len(afe_values) > 1 else '1.2')
+    logl = np.load(tmp_path / mi.get_file('logl'))
+    ages = np.load(tmp_path / mi.get_file('logage'))
+    np.testing.assert_allclose(logl[..., 1, 0], 2.)
+    np.testing.assert_allclose(logl[..., 1, 1], 6.)
+    # Fill the log-age increment (0.6), preserving the actual starting age.
+    np.testing.assert_allclose(ages[..., 1, 1], 7.6)
+
+
 def test_v25_alpha_synthetic(tmp_path):
     from minimint.mist_interpolator import INTERP_NPZ, VALID_EEP_MAX_NPY, get_file
     from minimint.bolom import POINTS_NPY, FILT_NPY

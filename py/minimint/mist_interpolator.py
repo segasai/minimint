@@ -193,45 +193,35 @@ def read_grid(eep_prefix):
     return tabs
 
 
-def grid3d_filler(ima):
-    """
-    This fills nan gaps along one dimension in a 3d cube.
-    I fill the gaps along mass dimension
-    The array is modified
-
-    Parameters
-    ----------
-    ima: np.ndarray
-        Input 3D array modified in-place.
-    """
+def grid3d_filler(ima, umass):
+    """Fill internal gaps along the initial-mass axis in place."""
     nx, ny, nz = ima.shape
     for i in range(nx):
         for k in range(nz):
-            grid1d_filler(ima[i, :, k])
+            grid1d_filler(ima[i, :, k], umass)
 
 
-def grid1d_filler(arr):
+def grid1d_filler(arr, umass):
+    """Fill internal gaps at fixed composition and EEP, without extrapolation.
+
+    Interpolate one or two missing points in initial mass. Wider gaps can
+    span very different evolutionary tracks, so keep their index weights.
     """
-    This takes a vector with gaps filled with nans.
-    It then fills the internal gaps with linear interpolation
-    Input is modified
-
-    Parameters
-    ----------
-    arr: np.ndarray
-        Input 1D array modified in-place.
-    """
-    xids = np.nonzero(np.isfinite(arr))[0]
-    if len(xids) == 0:
+    good = np.flatnonzero(np.isfinite(arr))
+    if good.size < 2 or good[-1] - good[0] + 1 == good.size:
         return
-    left, right = xids[0], xids[-1]
-    xids1 = np.arange(left, right + 1)
-    mask = ~np.isfinite(arr[xids1])
-    if mask.any():
-        arr[xids1[mask]] = scipy.interpolate.UnivariateSpline(xids,
-                                                              arr[xids],
-                                                              s=0,
-                                                              k=1)(xids1[mask])
+    index_interp = None
+    for i in np.flatnonzero(np.diff(good) > 1):
+        left, right = good[i:i + 2]
+        gap = slice(left + 1, right)
+        if right - left - 1 <= 2:
+            arr[gap] = np.interp(umass[gap], umass[[left, right]],
+                                 arr[[left, right]])
+        else:
+            if index_interp is None:
+                index_interp = scipy.interpolate.UnivariateSpline(
+                    good, arr[good], s=0, k=1)
+            arr[gap] = index_interp(np.arange(left + 1, right))
 
 
 BASE_URL = 'https://mist.science'
@@ -560,7 +550,7 @@ def prepare(eep_prefix,
                 grid[feh_id, mass_id, tab['EEP']] = tab['phase']
             else:
                 raise Exception('wrong ' + k)
-            grid3d_filler(grid)
+            grid3d_filler(grid, umass)
         else:
             grid = np.zeros((nfeh, nafe, nmass, neep)) - np.nan
             if k == 'logage':
@@ -580,7 +570,7 @@ def prepare(eep_prefix,
             for i in range(nfeh):
                 for j in range(nafe):
                     for e in range(neep):
-                        grid1d_filler(grid[i, j, :, e])
+                        grid1d_filler(grid[i, j, :, e], umass)
             if k != 'logage':
                 _patch_known_bad_track(grid, ufeh, uafe, umass, k)
 
